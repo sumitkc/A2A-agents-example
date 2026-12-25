@@ -1,4 +1,4 @@
-"""Writer agent as an A2A server.  Run: python -m a2a_demo.writer_server [--mock]"""
+"""Writer agent as an A2A server.  Run: python -m writer_server [--mock]"""
 
 from a2a.helpers.proto_helpers import new_text_part
 

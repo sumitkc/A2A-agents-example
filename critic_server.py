@@ -1,4 +1,4 @@
-"""Critic (essay grader) agent as an A2A server.  Run: python -m a2a_demo.critic_server [--mock]"""
+"""Critic (essay grader) agent as an A2A server.  Run: python -m critic_server [--mock]"""
 
 import logging
 

@@ -1,6 +1,6 @@
 """Runs the write-and-grade loop by calling the two agents over A2A.
 
-Start both servers first, then:  python -m a2a_demo.orchestrator
+Start both servers first, then:  python -m orchestrator
 """
 
 import asyncio

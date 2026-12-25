@@ -65,9 +65,9 @@ flowchart TB
 
 | Component | Role | Code |
 | --- | --- | --- |
-| Orchestrator | Takes the topic, carries messages between the agents, decides when to stop and prints the summary | [orchestrator.py](a2a_demo/orchestrator.py) |
-| Writer server | Writes and revises essays | [writer_server.py](a2a_demo/writer_server.py) |
-| Critic server | Grades a draft and returns a structured review | [critic_server.py](a2a_demo/critic_server.py) |
+| Orchestrator | Takes the topic, carries messages between the agents, decides when to stop and prints the summary | [orchestrator.py](orchestrator.py) |
+| Writer server | Writes and revises essays | [writer_server.py](writer_server.py) |
+| Critic server | Grades a draft and returns a structured review | [critic_server.py](critic_server.py) |
 | Shared code | Settings, prompts, `Agent` class, LLM backends and A2A server setup | [common.py](a2a_demo/common.py) |
 
 The Writer and Critic never talk to each other directly.
@@ -158,9 +158,9 @@ Open Run and Debug (Ctrl+Shift+D) and start **A2A: all 3 components**. Type your
 Start each component in its own terminal, with the virtual environment activated:
 
 ```powershell
-python -m a2a_demo.writer_server
-python -m a2a_demo.critic_server
-python -m a2a_demo.orchestrator
+python -m writer_server
+python -m critic_server
+python -m orchestrator
 ```
 
 Type `quit`, or press Enter on an empty line, to leave the orchestrator.
@@ -209,7 +209,7 @@ The Critic's card looks like this:
 }
 ```
 
-The cards are not files. Each server builds its card at startup from the name and skill in [writer_server.py](a2a_demo/writer_server.py) or [critic_server.py](a2a_demo/critic_server.py), and the settings in `serve()` in [common.py](a2a_demo/common.py).
+The cards are not files. Each server builds its card at startup from the name and skill in [writer_server.py](writer_server.py) or [critic_server.py](critic_server.py), and the settings in `serve()` in [common.py](a2a_demo/common.py).
 
 ## Essay topics to try
 
@@ -304,10 +304,10 @@ Add `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` to `.env`, restart all t
 ## Project layout
 
 ```
+orchestrator.py      A2A client and the write-and-grade loop
+writer_server.py     Writer agent
+critic_server.py     Critic agent
 a2a_demo/
-  orchestrator.py    A2A client and the write-and-grade loop
-  writer_server.py   Writer agent
-  critic_server.py   Critic agent
   common.py          Settings, prompts, agents, LLM backends, server setup
   telemetry.py       Logging, tracing and cost
   report.py          Summary of past runs
