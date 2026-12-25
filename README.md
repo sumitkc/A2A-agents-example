@@ -1,66 +1,122 @@
-# Writer + Critic: a first multi-agent system
+# Writer + Critic: a multi-agent essay system over A2A
 
-A small example of two LLM agents working together to write and grade a 200-word essay. The **Writer** drafts an essay, the **Critic** grades it, and the Writer revises until the Critic approves or the round limit is reached.
+Two AI agents work together on a short essay. The **Writer** drafts it, the **Critic** grades it, and the Writer revises until the Critic approves or the attempts run out.
 
-Everything is in one file, [writer_critic.py](writer_critic.py), with no agent framework.
+The agents run as separate servers. An **orchestrator** talks to them over the [A2A (Agent2Agent) protocol](https://a2a-protocol.org), and every step is logged with a trace ID, token usage, cost and latency.
 
-## Block diagram
+## Contents
 
+- [Architecture](#architecture)
+- [Flow](#flow)
+- [Getting started](#getting-started)
+- [Essay topics to try](#essay-topics-to-try)
+- [Configuration](#configuration)
+- [Observability](#observability)
+- [Project layout](#project-layout)
+- [Limitations](#limitations)
+
+## Architecture
+
+```mermaid
+flowchart TB
+    User([User])
+    Orch["Orchestrator<br/>A2A client, runs the loop"]
+
+    subgraph WriterServer["Writer server, port 9001"]
+        Writer["Writer agent<br/>remembers drafts for each topic"]
+    end
+
+    subgraph CriticServer["Critic server, port 9002"]
+        Critic["Critic agent<br/>judges each draft afresh"]
+    end
+
+    LLM[("OpenAI API<br/>or mock")]
+    Obs[("JSON logs<br/>and optional OpenTelemetry")]
+
+    User -- topic --> Orch
+    Orch -- final essay and summary --> User
+    Orch <-- "A2A: request and draft" --> Writer
+    Orch <-- "A2A: draft and review" --> Critic
+    Writer --> LLM
+    Critic --> LLM
+    Orch -.-> Obs
+    Writer -.-> Obs
+    Critic -.-> Obs
 ```
-                        ┌──────────────┐
-                        │     USER     │
-                        └──┬────────▲──┘
-                     topic │        │ final essay      
-                           ▼        │
-            ┌───────────────────────┴───────────────────────┐
-            │              ORCHESTRATOR  run()              │
-            │   passes messages, stops on approval or after │
-            │   MAX_ROUNDS (5) reviews                      │
-            └──┬─────────▲───────────────────┬─────────▲────┘
-      topic or │         │ draft       topic │         │ JSON review
-      feedback │         │           + draft │         │
-               ▼         │                   ▼         │
-            ┌────────────┴───┐            ┌────────────┴───┐
-            │  WRITER agent  │            │  CRITIC agent  │
-            │  WRITER_SYSTEM │            │  CRITIC_SYSTEM │
-            │  keeps memory  │            │  fresh each    │
-            │                │            │  round         │
-            └───────┬────▲───┘            └───────┬────▲───┘
-                    │    │                        │    │
-                    ▼    │                        ▼    │
-            ┌────────────┴─────────────────────────────┴────┐
-            │                  LLM backend                  │
-            │    OpenAI API (see Customising)  or  --mock       │
-            └───────────────────────────────────────────────┘
-```
 
-The two agents never talk to each other directly. The orchestrator carries every message between them.
+| Component | Role | Code |
+| --- | --- | --- |
+| Orchestrator | Takes the topic, carries messages between the agents, decides when to stop and prints the summary | [orchestrator.py](a2a_demo/orchestrator.py) |
+| Writer server | Writes and revises essays | [writer_server.py](a2a_demo/writer_server.py) |
+| Critic server | Grades a draft and returns a structured review | [critic_server.py](a2a_demo/critic_server.py) |
+| Shared code | Settings, prompts, `Agent` class, LLM backends and A2A server setup | [common.py](a2a_demo/common.py) |
 
-## How a run works
+The Writer and Critic never talk to each other directly.
 
-1. You enter a topic.
-2. The Writer produces a first draft.
-3. The Critic scores it and replies with JSON:
-   ```json
-   {"score": 3, "grade": "D", "approved": false, "feedback": ["State a clear thesis in the introduction."]}
-   ```
-4. If `approved` is `true`, the draft is printed as the final answer.
-5. Otherwise the feedback goes back to the Writer, and steps 3 and 4 repeat.
-6. After 5 reviews without approval, the last reviewed draft is returned.
+### How A2A is used
 
-## Key ideas
-
-| Idea | Where to look |
+| A2A concept | In this project |
 | --- | --- |
-| An agent is an LLM, a role (system prompt) and its own memory | `Agent` class |
-| The Writer remembers earlier drafts and feedback | `keep_memory=True` |
-| The Critic judges each draft independently | `keep_memory=False` |
-| Structured output lets code decide when to stop | `parse_review()` |
-| The model is a swappable function, `(system, messages) -> str` | `make_openai_llm()`, `make_mock_llm()` |
+| Agent Card | Each server publishes its name, skills and address at `/.well-known/agent-card.json` |
+| Message | The orchestrator sends the topic, feedback or draft |
+| `context_id` | One per topic, so the Writer remembers its earlier drafts |
+| Task | Each request moves from submitted to working, then completed or failed |
+| Artifact | The Writer returns text, the Critic returns data (score, grade, approved, feedback) |
+| Metadata | Carries the trace context to the agents, and usage figures back |
+
+## Flow
+
+```mermaid
+flowchart TD
+    Start([Enter a topic]) --> Draft[Writer writes a draft]
+    Draft --> Grade[Critic grades it]
+    Grade --> Passed{"Score at least passing_score<br/>and no accuracy problems?"}
+    Passed -- Yes --> Approved([Print the approved essay])
+    Passed -- No --> Left{Attempts left?}
+    Left -- Yes --> Revise[Writer revises using the feedback]
+    Revise --> Grade
+    Left -- No --> Rejected([Print the last draft, marked NOT APPROVED, with the reason])
+    Approved --> Summary([Print the run summary])
+    Rejected --> Summary
+```
+
+The same run as messages between the components:
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant O as Orchestrator
+    participant W as Writer
+    participant C as Critic
+
+    O->>W: Fetch Agent Card
+    O->>C: Fetch Agent Card
+    U->>O: Topic
+    O->>W: Write an essay on the topic
+    W-->>O: Draft
+    loop Up to max_rounds reviews
+        O->>C: Grade this draft
+        C-->>O: Score, grade, approved, feedback
+        opt Not approved and attempts left
+            O->>W: Rewrite using this feedback
+            W-->>O: New draft
+        end
+    end
+    O-->>U: Final essay and summary
+```
+
+A review looks like this:
+
+```json
+{"score": 7, "grade": "B", "accuracy_problems": false, "approved": false,
+ "feedback": ["Add a concrete example to the second paragraph."]}
+```
+
+The code, not the model, sets `approved` from the score and `accuracy_problems`.
 
 ## Getting started
 
-You need Python 3. An [OpenAI API key](https://platform.openai.com/api-keys) is needed only for real replies.
+You need Python 3.11 or newer, and an [OpenAI API key](https://platform.openai.com/api-keys) for real replies.
 
 ```powershell
 python -m venv .venv
@@ -68,56 +124,93 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### Try it without an API key
-
-```powershell
-python writer_critic.py --mock
-```
-
-The mock replies are fixed text about libraries, whatever topic you type. They show one rejected draft followed by an approved one. Restart the script to see that sequence again.
-
-### Run with OpenAI
-
-Set the key in your terminal, then run the script:
-
-```powershell
-$env:OPENAI_API_KEY = "sk-..."    # macOS/Linux: export OPENAI_API_KEY=sk-...
-python writer_critic.py
-```
-
-Enter a topic at the prompt. Type `quit` (or press Enter on an empty line) to exit. A single topic can make up to 10 API calls: 5 from the Writer and 5 from the Critic.
-
-### Run from VS Code
-
-Open Run and Debug (Ctrl+Shift+D) and start **Draft-critic agents Example**. It uses the interpreter in `.venv` (the path in [.vscode/launch.json](.vscode/launch.json) is for Windows).
-
-For this route you can put the key in a `.env` file in the project folder, which the VS Code Python debugger loads by default:
+Create a `.env` file in the project folder. It is listed in `.gitignore`.
 
 ```
 OPENAI_API_KEY=sk-...
 ```
 
-The script does not read `.env` itself, so running it from a terminal still needs the variable set as shown above. `.env` is listed in `.gitignore`.
+### Run from VS Code
 
-## Logging (A2A version)
+Open Run and Debug (Ctrl+Shift+D) and start **A2A: all 3 components**. Type your topic in the orchestrator's terminal. The launch configuration uses the Windows path to `.venv`; change it in [.vscode/launch.json](.vscode/launch.json) on macOS or Linux.
 
-The orchestrator, Writer server and Critic server each write JSON lines to `logs/<service>.jsonl` and a short form to the terminal.
+### Run from a terminal
+
+Start each component in its own terminal, with the virtual environment activated:
+
+```powershell
+python -m a2a_demo.writer_server
+python -m a2a_demo.critic_server
+python -m a2a_demo.orchestrator
+```
+
+Type `quit`, or press Enter on an empty line, to leave the orchestrator.
+
+### Try it without an API key
+
+Add `--mock` to both server commands. The replies are fixed text about libraries, whatever topic you type: one rejected draft, then an approved one. Restart the servers to see that sequence again.
+
+## Essay topics to try
+
+**Science and space**
+- The role of black holes in the universe
+- Why space exploration is worth the cost
+- What we can learn from the oceans
+
+**AI and the future**
+- The role of education in the AI era
+- How people will survive and thrive in the AI era
+- Which human skills will matter most alongside AI
+- Should AI be allowed to make medical decisions?
+
+**Society**
+- Why libraries still matter
+- Should schools ban mobile phones?
+- Is remote work good for society?
+
+**Environment**
+- Can cities become carbon neutral?
+- Why biodiversity matters to everyday life
+
+A clear question or claim gives the Writer a sharper thesis than a single word. The Critic cannot look anything up, so check the facts yourself, especially on scientific or recent topics.
+
+## Configuration
+
+Limits are in [config.toml](config.toml). Restart the components after a change.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `max_rounds` | `5` | Maximum number of reviews per topic |
+| `passing_score` | `8` | Lowest score out of 10 that approves an essay. Raise it to see more revisions |
+| `max_output_tokens` | `800` | Longest reply from either model |
+| `llm_timeout_seconds` | `30` | Time limit for each LLM attempt |
+| `llm_max_retries` | `2` | Retries after a timeout, rate limit or server error |
+
+Models and prompts are in [common.py](a2a_demo/common.py).
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `WRITER_MODEL` | `gpt-5.4-nano` | Model that writes |
+| `CRITIC_MODEL` | `gpt-5.4-mini` | Model that grades |
+| `WRITER_SYSTEM` | About 200 words | Length and structure of essays |
+| `CRITIC_SYSTEM` | Strict grader | Grading criteria |
+
+## Observability
+
+The orchestrator, Writer and Critic each write one JSON object per line to `logs/<service>.jsonl`, and print the same lines in their terminals.
 
 | Field | Meaning |
 | --- | --- |
-| `trace_id` | One per essay topic, shared by all three processes |
-| `event`, `duration_ms` | Each timed step (span) logs `.start` and `.end`: `essay.run` > `agent.call` > `agent.execute` > `llm.chat` |
-| `app_version` | Git commit of the code that is running, with `-dirty` if there are uncommitted or untracked files |
-| `instance_id` | One per process start, matching that process's `service.start` record |
-| `stop_reason`, `warnings_errors` | On `essay.run.end`: why the run stopped and what went wrong |
-| `model`, `requested_model`, `prompt_sha256` | Model version returned, model asked for, and a fingerprint of the system prompt (the full text is in `service.start`) |
-| `input_tokens`, `cached_tokens`, `output_tokens`, `cost_usd` | Per call, and totalled on `agent.call` and `essay.run` |
-| `status`, `error`, `error_type`, `stack` | Outcome of a span |
-| `request`, `response` | What the Writer and Critic received and sent back, in full (`agent.request`, `agent.response`, in the files only) |
+| `trace_id` | One per topic, shared by all three processes |
+| `event`, `duration_ms` | Timed steps: `essay.run`, `agent.call`, `agent.execute`, `llm.chat` |
+| `request`, `response` | What each agent received and sent back |
+| `model`, `requested_model`, `prompt_sha256` | Which model and prompt version produced a reply |
+| `app_version`, `instance_id` | Git commit of the code, and which process wrote the line |
+| `input_tokens`, `cached_tokens`, `output_tokens`, `cost_usd` | Usage and estimated cost |
+| `status`, `error`, `error_type`, `stack` | Outcome of a step |
+| `stop_reason`, `warnings_errors` | Why a run ended and what went wrong |
 
-Cost is an estimate from the `PRICES` table in [a2a_demo/telemetry.py](a2a_demo/telemetry.py). Update it when prices or models change; unknown models log `cost_usd` as `null`. The logs contain topics, system prompts, every essay and review, and error text.
-
-After each topic the orchestrator prints a summary with the `trace_id`, rounds, calls and attempts per agent, tokens, estimated cost and any warnings or errors. Usage from a failed agent call is not included.
+After each topic the orchestrator prints a summary: trace ID, rounds, calls, attempts and latency per agent, tokens, estimated cost, and warnings or errors. Token and cost totals leave out usage from failed agent calls.
 
 To follow one run:
 
@@ -125,38 +218,48 @@ To follow one run:
 Select-String -Path logs\*.jsonl -Pattern "<trace_id>"
 ```
 
-### Comparing runs
+To compare runs by code, model and prompt version:
 
 ```powershell
 python -m a2a_demo.report
 ```
 
-Lists each run with its outcome, scores per round, time, tokens and cost, then totals them by code version, model and prompt.
+### Trace viewer (optional)
 
-### Viewing traces (optional)
-
-The steps are also OpenTelemetry spans. To see them as timelines, run a collector that accepts OTLP over HTTP, such as Jaeger:
+The timed steps are also OpenTelemetry spans. To view them as timelines, run a collector such as Jaeger:
 
 ```powershell
 docker run --rm -p 16686:16686 -p 4318:4318 jaegertracing/all-in-one
 ```
 
-Add `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` to `.env`, restart all three components and open http://localhost:16686. Essay text and topics are not exported.
+Add `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` to `.env`, restart all three components and open <http://localhost:16686>. Topics and essay text are not exported.
 
-### Retention and privacy
+### Cost, privacy and retention
 
-Each log file is rotated at 5 MB and five old files are kept. To keep topics, essays and reviews out of the logs, add `LOG_CONTENT=0` to `.env`. Error messages and stack traces are still logged in full and could quote some text.
+- **Cost** is an estimate from the `PRICES` table in [telemetry.py](a2a_demo/telemetry.py). Update it when prices or models change.
+- **Content:** logs include topics, essays, reviews and system prompts. Add `LOG_CONTENT=0` to `.env` to leave out topics, essays and reviews. Error messages and stack traces can still quote some text.
+- **Retention:** each log file is rotated at 5 MB, and five old files are kept.
 
-Each LLM attempt times out after 30 seconds and is retried up to twice (`llm.retry`). The orchestrator waits 120 seconds for an agent.
+## Project layout
 
-## Customising
+```
+a2a_demo/
+  orchestrator.py    A2A client and the write-and-grade loop
+  writer_server.py   Writer agent
+  critic_server.py   Critic agent
+  common.py          Settings, prompts, agents, LLM backends, server setup
+  telemetry.py       Logging, tracing and cost
+  report.py          Summary of past runs
+config.toml          Limits
+requirements.txt     Dependencies
+```
 
-Edit these in [writer_critic.py](writer_critic.py):
+## Limitations
 
-| Setting | Default | Effect |
-| --- | --- | --- |
-| `WRITER_MODEL` | `gpt-5.4-nano` | OpenAI model that writes |
-| `CRITIC_MODEL` | `gpt-5.4-mini` | OpenAI model that grades. A stronger grader sends more drafts back |
-| `MAX_ROUNDS` | `5` | Maximum number of reviews per topic |
-| `WRITER_SYSTEM` | 200-word essay writer | Length and structure of essays |
-| `CRITIC_SYSTEM` | strict grader | Grading criteria and approval bar |
+This is a learning example, not a production service.
+
+- The servers listen on `127.0.0.1` only and have no authentication.
+- Tasks and the Writer's memory are held in memory and grow until the server restarts.
+- There are no automated tests or evaluations yet.
+
+Diagrams on this page use Mermaid. GitHub displays them; some editors need a Mermaid preview extension.

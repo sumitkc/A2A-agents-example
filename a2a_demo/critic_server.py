@@ -5,8 +5,20 @@ import logging
 from a2a.helpers.proto_helpers import new_data_part
 
 from a2a_demo import telemetry
-from a2a_demo.common import CRITIC_PORT, LLMExecutor, build_llm, serve
-from writer_critic import CRITIC_MODEL, CRITIC_SYSTEM, LLM_MAX_RETRIES, LLM_TIMEOUT_SECONDS, MAX_OUTPUT_TOKENS, Agent, parse_review
+from a2a_demo.common import (
+    CRITIC_MODEL,
+    CRITIC_PORT,
+    CRITIC_SYSTEM,
+    LLM_MAX_RETRIES,
+    LLM_TIMEOUT_SECONDS,
+    MAX_OUTPUT_TOKENS,
+    PASSING_SCORE,
+    Agent,
+    LLMExecutor,
+    build_llm,
+    parse_review,
+    serve,
+)
 
 
 class CriticExecutor(LLMExecutor):
@@ -32,6 +44,7 @@ if __name__ == "__main__":
     telemetry.setup("critic")
     telemetry.log_start(
         model=CRITIC_MODEL,
+        passing_score=PASSING_SCORE,
         max_output_tokens=MAX_OUTPUT_TOKENS,
         llm_timeout_seconds=LLM_TIMEOUT_SECONDS,
         llm_max_retries=LLM_MAX_RETRIES,

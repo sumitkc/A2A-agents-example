@@ -3,8 +3,18 @@
 from a2a.helpers.proto_helpers import new_text_part
 
 from a2a_demo import telemetry
-from a2a_demo.common import WRITER_PORT, LLMExecutor, build_llm, serve
-from writer_critic import WRITER_MODEL, LLM_MAX_RETRIES, LLM_TIMEOUT_SECONDS, MAX_OUTPUT_TOKENS, WRITER_SYSTEM, Agent
+from a2a_demo.common import (
+    LLM_MAX_RETRIES,
+    LLM_TIMEOUT_SECONDS,
+    MAX_OUTPUT_TOKENS,
+    WRITER_MODEL,
+    WRITER_PORT,
+    WRITER_SYSTEM,
+    Agent,
+    LLMExecutor,
+    build_llm,
+    serve,
+)
 
 
 class WriterExecutor(LLMExecutor):

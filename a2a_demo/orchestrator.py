@@ -14,8 +14,13 @@ from a2a.types.a2a_pb2 import Role, SendMessageRequest, TaskState
 from google.protobuf.json_format import MessageToDict
 
 from a2a_demo import telemetry
-from a2a_demo.common import CRITIC_PORT, HOST, WRITER_PORT
-from writer_critic import MAX_ROUNDS
+from a2a_demo.common import (
+    CRITIC_PORT,
+    HOST,
+    MAX_ROUNDS,
+    PASSING_SCORE,
+    WRITER_PORT,
+)
 
 # Longer than an agent's worst case (LLM timeouts and retries), so it does not give up first.
 AGENT_TIMEOUT_SECONDS = 120
@@ -28,36 +33,41 @@ def add_counts(totals, metadata):
 
 async def send(client, agent, text, context_id, totals, issues):
     """Send one message and return the parts of the finished task's artifacts."""
-    with telemetry.span("agent.call", agent=agent, context_id=context_id) as span:
-        message = new_text_message(text, context_id=context_id, role=Role.ROLE_USER)
-        message.metadata.update(span.context())
-        task = None
-        stats = totals.setdefault("agents", {}).setdefault(
-            agent, {"calls": 0, "failed": 0, **dict.fromkeys(telemetry.COUNT_KEYS, 0)}
-        )
-        stats["calls"] += 1
-        stats["failed"] += 1  # taken back below once the call succeeds
-        async for response in client.send_message(SendMessageRequest(message=message)):
-            task = response.task
-        if task is None or task.status.state != TaskState.TASK_STATE_COMPLETED:
-            reason = get_message_text(task.status.message) if task else "no response"
-            if task:
-                # The agent's own error entry is left out: it repeats the one raised here.
-                metadata = MessageToDict(task.status.message.metadata)
-                add_counts(stats, metadata)
-                details = metadata.get("issues", [])
-                issues.extend(i for i in details if i.startswith("WARNING"))
-            raise RuntimeError(f"agent task failed: {reason}")
-        span.attrs["task_id"] = task.id
-        stats["failed"] -= 1
-        for artifact in task.artifacts:
-            usage = MessageToDict(artifact.metadata)
-            telemetry.add_usage(span.attrs, usage)
-            telemetry.add_usage(totals, usage)
-            add_counts(stats, usage)
-            add_counts(span.attrs, usage)
-            issues.extend(usage.get("issues", []))
-        return [part for artifact in task.artifacts for part in artifact.parts]
+    span = None
+    try:
+        with telemetry.span("agent.call", agent=agent, context_id=context_id) as span:
+            message = new_text_message(text, context_id=context_id, role=Role.ROLE_USER)
+            message.metadata.update(span.context())
+            task = None
+            stats = totals.setdefault("agents", {}).setdefault(
+                agent, {"calls": 0, "failed": 0, "call_ms": 0, **dict.fromkeys(telemetry.COUNT_KEYS, 0)}
+            )
+            stats["calls"] += 1
+            stats["failed"] += 1  # taken back below once the call succeeds
+            async for response in client.send_message(SendMessageRequest(message=message)):
+                task = response.task
+            if task is None or task.status.state != TaskState.TASK_STATE_COMPLETED:
+                reason = get_message_text(task.status.message) if task else "no response"
+                if task:
+                    # The agent's own error entry is left out: it repeats the one raised here.
+                    metadata = MessageToDict(task.status.message.metadata)
+                    add_counts(stats, metadata)
+                    details = metadata.get("issues", [])
+                    issues.extend(i for i in details if i.startswith("WARNING"))
+                raise RuntimeError(f"agent task failed: {reason}")
+            span.attrs["task_id"] = task.id
+            stats["failed"] -= 1
+            for artifact in task.artifacts:
+                usage = MessageToDict(artifact.metadata)
+                telemetry.add_usage(span.attrs, usage)
+                telemetry.add_usage(totals, usage)
+                add_counts(stats, usage)
+                add_counts(span.attrs, usage)
+                issues.extend(usage.get("issues", []))
+            return [part for artifact in task.artifacts for part in artifact.parts]
+    finally:
+        if span:
+            totals["agents"][agent]["call_ms"] += span.duration_ms
 
 
 async def connect(agent, url, config, timeout=30):
@@ -87,12 +97,13 @@ def print_summary(span):
     agents = totals.get("agents", {})
     print(
         f"Orchestrator: {totals.get('rounds', 0)} of {MAX_ROUNDS} rounds completed, "
-        f"{sum(a['calls'] for a in agents.values())} agent calls"
+        f"{sum(a['calls'] for a in agents.values())} agent calls, {span.duration_ms / 1000:.1f}s total"
     )
     for name, a in agents.items():
         print(
             f"  {name}: {a['calls']} calls ({a['failed']} failed), "
-            f"{a['llm_calls']} LLM calls, {a['llm_attempts']} LLM attempts"
+            f"{a['llm_calls']} LLM calls, {a['llm_attempts']} LLM attempts, "
+            f"{a['call_ms'] / 1000:.1f}s ({a['llm_ms'] / 1000:.1f}s in the LLM)"
         )
     print(
         f"Tokens:   {input_tokens + output_tokens} total "
@@ -110,7 +121,7 @@ def print_summary(span):
 async def run(topic, writer, critic, report):
     """Run the loop for one topic as a single trace."""
     with telemetry.span(
-        "essay.run", topic=topic, max_rounds=MAX_ROUNDS, approved=False, stop_reason="interrupted"
+        "essay.run", topic=topic, max_rounds=MAX_ROUNDS, passing_score=PASSING_SCORE, approved=False, stop_reason="interrupted"
     ) as span:
         report["span"] = span  # so the caller can summarise even a failed run
         span.attrs["warnings_errors"] = span.issues  # saved in essay.run.end
@@ -148,8 +159,13 @@ async def write_and_grade(topic, writer, critic, span):
         feedback = "\n".join(f"- {point}" for point in review.get("feedback", []))
         request = f"The grader gave this feedback. Rewrite your essay:\n{feedback}"
 
-    telemetry.log("run.not_approved", logging.WARNING, score=totals.get("final_score"))
-    print("\nStopped: reached the round limit without approval.")
+    reason = (
+        f"The essay is NOT approved: all {MAX_ROUNDS} attempts are used up. "
+        f"The last score was {totals['final_score']:g}/10 and approval needs at least {PASSING_SCORE} with no accuracy problems."
+    )
+    totals["not_approved_reason"] = reason  # saved in essay.run.end
+    totals["open_feedback"] = review.get("feedback", [])
+    telemetry.log("run.not_approved", logging.WARNING, reason=reason, score=totals["final_score"])
     return draft
 
 
@@ -173,7 +189,14 @@ async def main():
             report = {}
             try:
                 final = await run(topic, writer, critic, report)
-                print("\n===== FINAL =====\n" + final)
+                totals = report["span"].attrs
+                if totals["approved"]:
+                    print("\n===== FINAL =====\n" + final)
+                else:
+                    print("\n===== FINAL (NOT APPROVED) =====\n" + final)
+                    print("\nReason: " + totals["not_approved_reason"])
+                    for point in totals["open_feedback"]:
+                        print(f"  - still open: {point}")
             except Exception as error:  # already logged with its trace_id
                 print(f"\nRun failed: {error}\nSee the files in {telemetry.LOG_DIR}")
             print_summary(report["span"])

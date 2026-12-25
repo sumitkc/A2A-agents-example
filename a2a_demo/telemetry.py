@@ -1,7 +1,7 @@
 """Structured logging shared by the orchestrator, Writer and Critic.
 
-Each process writes one JSON object per line to logs/<service>.jsonl and a short
-version of it to stderr. All records of one essay run share a trace_id. Each timed
+Each process writes one JSON object per line to logs/<service>.jsonl and the same
+line to stderr. All records of one essay run share a trace_id. Each timed
 step is a span, logged when it starts and ends.
 
 Spans are also OpenTelemetry spans. They are exported when OTEL_EXPORTER_OTLP_ENDPOINT
@@ -44,14 +44,14 @@ PRICES = {
 
 USAGE_KEYS = ("input_tokens", "cached_tokens", "output_tokens", "cost_usd")
 # Counted for failed calls too. One call takes several attempts when it is retried.
-COUNT_KEYS = ("llm_calls", "llm_attempts")
+COUNT_KEYS = ("llm_calls", "llm_attempts", "llm_ms")
 
 # Each log file is rotated at this size, and only this many old files are kept.
 LOG_MAX_BYTES = 5_000_000
 LOG_BACKUPS = 5
 
 # Log fields that carry essay text, left out when LOG_CONTENT=0.
-CONTENT_KEYS = ("topic", "request", "response", "reply")
+CONTENT_KEYS = ("topic", "request", "response", "reply", "open_feedback")
 
 # Span attributes sent to OpenTelemetry. Essay text is never among them.
 OTEL_ATTRIBUTES = {
@@ -101,18 +101,6 @@ class _JsonFormatter(logging.Formatter):
         return json.dumps(record.data, default=str)
 
 
-class _ConsoleFormatter(logging.Formatter):
-    def format(self, record):
-        d = record.data
-        line = f"{d['timestamp'][11:19]} {d['level']} [{d['service']}] {d['event']}"
-        if d.get("trace_id"):
-            line += f" trace={d['trace_id']}"
-        for key in ("status", "duration_ms", "model", "input_tokens", "output_tokens", "cost_usd", "error"):
-            if d.get(key) is not None:
-                line += f" {key}={d[key]}"
-        return line
-
-
 def setup(service):
     """Call once per process, before the first log()."""
     global _tracer
@@ -135,8 +123,8 @@ def setup(service):
     log_file = RotatingFileHandler(
         LOG_DIR / f"{service}.jsonl", maxBytes=LOG_MAX_BYTES, backupCount=LOG_BACKUPS, encoding="utf-8"
     )
-    for handler, formatter in ((log_file, _JsonFormatter()), (logging.StreamHandler(sys.stderr), _ConsoleFormatter())):
-        handler.setFormatter(formatter)
+    for handler in (log_file, logging.StreamHandler(sys.stderr)):  # same line in both places
+        handler.setFormatter(_JsonFormatter())
         _logger.addHandler(handler)
     _logger.setLevel(logging.INFO)
     _logger.propagate = False
@@ -192,6 +180,7 @@ class Span:
         self.trace_id = trace_id
         self.attrs = attrs  # written out when the span ends
         self.issues = issues  # warnings and errors, shared with the parent span
+        self.duration_ms = None  # set when the span ends
 
     def context(self):
         """What another process needs in order to continue this trace."""
@@ -213,7 +202,7 @@ def span(name, remote=None, **attrs):
         token = _current.set(current)
         started = time.perf_counter()
         status, level, error = "ok", logging.INFO, {}
-        log(f"{name}.start")
+        log(f"{name}.start", **{key: attrs[key] for key in ("agent",) if key in attrs})
         try:
             yield current
         except Exception as exc:
@@ -229,7 +218,7 @@ def span(name, remote=None, **attrs):
             status, level = "cancelled", logging.WARNING
             raise
         finally:
-            duration = round((time.perf_counter() - started) * 1000)
+            duration = current.duration_ms = round((time.perf_counter() - started) * 1000)
             log(f"{name}.end", level, status=status, duration_ms=duration, **current.attrs, **error)
             for key, value in current.attrs.items():
                 if key in OTEL_ATTRIBUTES and value is not None:
@@ -305,6 +294,7 @@ def traced_llm(llm, model):
             return reply
         finally:
             if parent and current:
+                current.attrs["llm_ms"] = current.duration_ms
                 for key in COUNT_KEYS:
                     parent.attrs[key] = parent.attrs.get(key, 0) + current.attrs[key]
                 if succeeded:
