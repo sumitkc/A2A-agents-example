@@ -9,6 +9,7 @@ The agents run as separate servers. An **orchestrator** talks to them over the [
 - [Architecture](#architecture)
 - [Flow](#flow)
 - [Getting started](#getting-started)
+- [View the agent cards](#view-the-agent-cards)
 - [Essay topics to try](#essay-topics-to-try)
 - [Configuration](#configuration)
 - [Observability](#observability)
@@ -149,6 +150,48 @@ Type `quit`, or press Enter on an empty line, to leave the orchestrator.
 ### Try it without an API key
 
 Add `--mock` to both server commands. The replies are fixed text about libraries, whatever topic you type: one rejected draft, then an approved one. Restart the servers to see that sequence again.
+
+## View the agent cards
+
+Each agent publishes an Agent Card describing its name, skills and address. The orchestrator reads it to learn how to talk to the agent. With the servers running (`--mock` works too), open these in a browser:
+
+| Agent | Agent Card |
+| --- | --- |
+| Writer | <http://127.0.0.1:9001/.well-known/agent-card.json> |
+| Critic | <http://127.0.0.1:9002/.well-known/agent-card.json> |
+
+Or from PowerShell (on macOS or Linux, use `curl`):
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:9001/.well-known/agent-card.json | ConvertTo-Json -Depth 5
+Invoke-RestMethod http://127.0.0.1:9002/.well-known/agent-card.json | ConvertTo-Json -Depth 5
+```
+
+The Critic's card looks like this:
+
+```json
+{
+  "name": "Critic",
+  "description": "Grades essays and says how to improve them.",
+  "version": "1.0.0",
+  "supportedInterfaces": [
+    {"url": "http://127.0.0.1:9002/", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}
+  ],
+  "capabilities": {"streaming": true},
+  "defaultInputModes": ["text/plain"],
+  "defaultOutputModes": ["text/plain", "application/json"],
+  "skills": [
+    {
+      "id": "grade_essay",
+      "name": "Grade an essay",
+      "description": "Grade a draft and return JSON with score, grade, approved and feedback.",
+      "tags": ["review"]
+    }
+  ]
+}
+```
+
+The cards are not files. Each server builds its card at startup from the name and skill in [writer_server.py](a2a_demo/writer_server.py) or [critic_server.py](a2a_demo/critic_server.py), and the settings in `serve()` in [common.py](a2a_demo/common.py).
 
 ## Essay topics to try
 
