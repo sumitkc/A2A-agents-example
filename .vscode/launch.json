@@ -9,8 +9,8 @@
             "type": "debugpy",
             "request": "launch",
             "module": "writer_server",
-            "cwd": "${workspaceFolder}",
-            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+            "cwd": "${workspaceFolder}/backend",
+            "python": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
             "console": "integratedTerminal",
             "justMyCode": true
         },
@@ -19,8 +19,8 @@
             "type": "debugpy",
             "request": "launch",
             "module": "critic_server",
-            "cwd": "${workspaceFolder}",
-            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+            "cwd": "${workspaceFolder}/backend",
+            "python": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
             "console": "integratedTerminal",
             "justMyCode": true
         },
@@ -29,8 +29,8 @@
             "type": "debugpy",
             "request": "launch",
             "module": "orchestrator",
-            "cwd": "${workspaceFolder}",
-            "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+            "cwd": "${workspaceFolder}/backend",
+            "python": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
             "console": "integratedTerminal",
             "justMyCode": true
         }
