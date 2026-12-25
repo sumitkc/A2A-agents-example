@@ -6,6 +6,7 @@ The agents run as separate servers. An **orchestrator** talks to them over the [
 
 ## Contents
 
+- [What is A2A?](#what-is-a2a)
 - [Architecture](#architecture)
 - [Flow](#flow)
 - [Getting started](#getting-started)
@@ -15,6 +16,23 @@ The agents run as separate servers. An **orchestrator** talks to them over the [
 - [Observability](#observability)
 - [Project layout](#project-layout)
 - [Limitations](#limitations)
+
+## What is A2A?
+
+A2A (Agent2Agent) is an open protocol that lets AI agents in separate programs work together over HTTP, whatever language or framework each one is built with. In any exchange, one side is the **client** that asks for work and the other is the **server** agent that does it. The client first reads the server's **Agent Card** to learn what it can do and where to reach it. It then sends a **message**, the server handles it as a **task**, and the result comes back as an **artifact**. A shared `context_id` links related messages into one conversation.
+
+```mermaid
+sequenceDiagram
+    participant A as Client agent
+    participant B as Server agent
+    A->>B: 1. Get the Agent Card
+    B-->>A: Name, skills, address
+    A->>B: 2. Send a message
+    Note over B: 3. Run it as a task
+    B-->>A: 4. Completed task with an artifact
+```
+
+In this project the Writer and Critic do not call each other. The orchestrator is the client of both: it takes the Writer's draft to the Critic, and the Critic's feedback back to the Writer.
 
 ## Architecture
 
