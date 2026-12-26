@@ -10,6 +10,7 @@ The agents run as separate servers. An **orchestrator** talks to them over the [
 - [Architecture](#architecture)
 - [Flow](#flow)
 - [Getting started](#getting-started)
+- [Web app](#web-app)
 - [View the agent cards](#view-the-agent-cards)
 - [Essay topics to try](#essay-topics-to-try)
 - [Configuration](#configuration)
@@ -170,6 +171,26 @@ Type `quit`, or press Enter on an empty line, to leave the orchestrator.
 
 Add `--mock` to both server commands. The replies are fixed text about libraries, whatever topic you type: one rejected draft, then an approved one. Restart the servers to see that sequence again.
 
+## Web app
+
+A Next.js page shows each draft and review as it happens, with a score chart and the run summary. You need Node.js.
+
+```powershell
+cd frontend
+npm.cmd install   # macOS/Linux: npm install
+```
+
+In VS Code, start **A2A: web app** and open <http://127.0.0.1:3000>. From terminals, start the Writer and Critic servers, then in two more:
+
+```powershell
+python -m api     # in backend, with the virtual environment activated
+npm.cmd run dev   # in frontend; macOS/Linux: npm run dev
+```
+
+The API has interactive documentation at <http://127.0.0.1:8000/docs>. Trying a request there runs a real essay unless the Writer and Critic use `--mock`.
+
+The browser talks to Next.js, which forwards to [api.py](backend/api.py), which runs the same loop as the terminal orchestrator. The API key stays in the Python processes. Both servers listen on your machine only and have no login, so do not expose them to a network.
+
 ## View the agent cards
 
 Each agent publishes an Agent Card describing its name, skills and address. The orchestrator reads it to learn how to talk to the agent. With the servers running (`--mock` works too), open these in a browser:
@@ -243,7 +264,7 @@ Limits are in [config.toml](backend/config.toml). Restart the components after a
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `max_rounds` | `5` | Maximum number of reviews per topic |
-| `passing_score` | `8` | Lowest score out of 10 that approves an essay. Raise it to see more revisions |
+| `passing_score` | `9` | Lowest score out of 10 that approves an essay. Raise it to see more revisions |
 | `max_output_tokens` | `800` | Longest reply from either model |
 | `llm_timeout_seconds` | `30` | Time limit for each LLM attempt |
 | `llm_max_retries` | `2` | Retries after a timeout, rate limit or server error |
@@ -286,6 +307,8 @@ To compare runs by code, model and prompt version:
 python -m a2a_demo.report
 ```
 
+In VS Code, the run configurations **Report: all runs** and **Report: one run, step by step** do the same.
+
 ### Trace viewer (optional)
 
 The timed steps are also OpenTelemetry spans. To view them as timelines, run a collector such as Jaeger:
@@ -293,6 +316,8 @@ The timed steps are also OpenTelemetry spans. To view them as timelines, run a c
 ```powershell
 docker run --rm -p 16686:16686 -p 4318:4318 jaegertracing/all-in-one
 ```
+
+Without Docker, on Windows, download Jaeger from <https://www.jaegertracing.io/download/>, put `jaeger.exe` in `tools/jaeger/` and start **Traces: Jaeger viewer** in VS Code.
 
 Add `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` to `.env`, restart all three components and open <http://localhost:16686>. Topics and essay text are not exported.
 
@@ -307,6 +332,7 @@ Add `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` to `.env`, restart all t
 ```
 backend/
   orchestrator.py      A2A client and the write-and-grade loop
+  api.py               Web API for the frontend
   writer_server.py     Writer agent
   critic_server.py     Critic agent
   a2a_demo/
@@ -315,6 +341,7 @@ backend/
     report.py          Summary of past runs
   config.toml          Limits
   requirements.txt     Dependencies
+frontend/              Next.js web app
 ```
 
 ## Limitations

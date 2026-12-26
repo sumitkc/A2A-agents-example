@@ -1,6 +1,12 @@
-"""Summarise past runs from the log files.  Run: python -m a2a_demo.report"""
+"""Summarise past runs from the log files.
+
+python -m a2a_demo.report                     all runs
+python -m a2a_demo.report last                the latest run, step by step
+python -m a2a_demo.report <start of trace_id> that run, step by step
+"""
 
 import json
+import sys
 from collections import defaultdict
 from statistics import mean
 
@@ -37,8 +43,39 @@ def format_cost(cost):
     return "unknown" if cost is None else f"${cost:.6f}"
 
 
+def show_run(records, wanted):
+    """Print the timed steps, scores and problems of one run in the order they happened."""
+    runs = [r for r in records if r["event"] == "essay.run.end"]
+    if wanted != "last":
+        runs = [r for r in runs if r["trace_id"].startswith(wanted)]
+    if not runs:
+        print(f"No finished run matches {wanted!r}")
+        return
+    run = runs[-1]
+    print(f"trace {run['trace_id']}  {run.get('stop_reason', '-')}  topic: {run.get('topic')}\n")
+    print(f"{'time (UTC)':<14}{'service':<14}{'step':<18}{'seconds':>8}{'tokens':>8}{'cost':>11}")
+    for r in records:
+        if r.get("trace_id") != run["trace_id"]:
+            continue
+        time = r["timestamp"][11:23]
+        if r["event"] == "round.reviewed":
+            print(f"{time:<14}{r['service']:<14}round {r['round']}: score {r['score']:g}, {'approved' if r['approved'] else 'not approved'}")
+        elif r["event"].endswith(".end"):
+            tokens = r.get("input_tokens", 0) + r.get("output_tokens", 0)
+            print(
+                f"{time:<14}{r['service']:<14}{r['event'][:-4]:<18}{r['duration_ms'] / 1000:>8.2f}"
+                f"{tokens:>8}{format_cost(r.get('cost_usd', 0)):>11}"
+            )
+    for issue in run.get("warnings_errors", []):
+        print(f"\n{issue}")
+
+
 def main():
-    runs = build_runs(read_records())
+    records = read_records()
+    if len(sys.argv) > 1 and sys.argv[1].strip():
+        show_run(records, sys.argv[1].strip())
+        return
+    runs = build_runs(records)
     if not runs:
         print(f"No finished runs in {LOG_DIR}")
         return

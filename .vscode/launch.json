@@ -33,12 +33,65 @@
             "python": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
             "console": "integratedTerminal",
             "justMyCode": true
+        },
+        {
+            "name": "A2A: API for the web app",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "api",
+            "cwd": "${workspaceFolder}/backend",
+            "python": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Web: Next.js",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": "npm.cmd run dev",
+            "cwd": "${workspaceFolder}/frontend"
+        },
+        {
+            "name": "Report: all runs",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "a2a_demo.report",
+            "cwd": "${workspaceFolder}/backend",
+            "python": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+            "console": "integratedTerminal",
+            "justMyCode": true
+        },
+        {
+            "name": "Report: one run, step by step",
+            "type": "debugpy",
+            "request": "launch",
+            "module": "a2a_demo.report",
+            "cwd": "${workspaceFolder}/backend",
+            "python": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "args": ["${input:traceId}"]
+        },
+        {
+            "name": "Traces: Jaeger viewer",
+            "type": "node-terminal",
+            "request": "launch",
+            "command": ".\\tools\\jaeger\\jaeger.exe '--set=extensions.jaeger_query.http.endpoint=localhost:16686' '--set=extensions.jaeger_query.grpc.endpoint=localhost:16685'",
+            "cwd": "${workspaceFolder}"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "traceId",
+            "type": "promptString",
+            "description": "Start of a trace ID, or 'last' for the latest run",
+            "default": "last"
         }
     ],
     "compounds": [
         {
-            "name": "A2A: all 3 components",
-            "configurations": ["A2A: Writer server", "A2A: Critic server", "A2A: Orchestrator"],
+            "name": "A2A: web app",
+            "configurations": ["A2A: Writer server", "A2A: Critic server", "A2A: API for the web app", "Web: Next.js"],
             "stopAll": true
         }
     ]

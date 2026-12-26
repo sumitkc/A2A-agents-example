@@ -1,7 +1,7 @@
 # Settings for the Writer and Critic. Restart the components after a change.
 
 max_rounds = 5            # maximum number of reviews per topic
-passing_score = 8         # lowest score (out of 10) that approves an essay
+passing_score = 9         # lowest score (out of 10) that approves an essay
 max_output_tokens = 800   # longest reply from either model
 
 # Three attempts of 30s plus the waits stay under the A2A orchestrator's 120s limit.

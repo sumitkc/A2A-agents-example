@@ -118,7 +118,19 @@ def print_summary(span):
         print(f"  - {issue}")
 
 
-async def run(topic, writer, critic, report):
+def print_event(event):
+    """Show a step of the loop in the terminal."""
+    if event["type"] == "draft":
+        print(f"\n===== Round {event['round']} =====\n[Writer]\n{event['text']}")
+    elif event["type"] == "review":
+        print(f"\n[Grader] grade={event['grade']} score={event['score']:g}/10 approved={event['approved']}")
+        for point in event["feedback"]:
+            print(f"  - {point}")
+        if event["approved"]:
+            print("\nApproved by the grader.")
+
+
+async def run(topic, writer, critic, report, emit=print_event):
     """Run the loop for one topic as a single trace."""
     with telemetry.span(
         "essay.run", topic=topic, max_rounds=MAX_ROUNDS, passing_score=PASSING_SCORE, approved=False, stop_reason="interrupted"
@@ -126,7 +138,7 @@ async def run(topic, writer, critic, report):
         report["span"] = span  # so the caller can summarise even a failed run
         span.attrs["warnings_errors"] = span.issues  # saved in essay.run.end
         try:
-            draft = await write_and_grade(topic, writer, critic, span)
+            draft = await write_and_grade(topic, writer, critic, span, emit)
         except Exception:
             span.attrs["stop_reason"] = "error"
             raise
@@ -134,26 +146,32 @@ async def run(topic, writer, critic, report):
         return draft
 
 
-async def write_and_grade(topic, writer, critic, span):
+async def write_and_grade(topic, writer, critic, span, emit):
     totals, issues = span.attrs, span.issues
     # One context_id per topic: it is how the Writer recalls earlier drafts.
     context_id = str(uuid.uuid4())
     request = f"Write an essay on: {topic}"
 
     for round_no in range(1, MAX_ROUNDS + 1):
+        emit({"type": "status", "round": round_no, "agent": "writer"})
         draft = "\n".join(get_text_parts(await send(writer, "writer", request, context_id, totals, issues)))
-        print(f"\n===== Round {round_no} =====\n[Writer]\n{draft}")
+        emit({"type": "draft", "round": round_no, "text": draft})
 
+        emit({"type": "status", "round": round_no, "agent": "critic"})
         parts = await send(critic, "critic", f"Topic: {topic}\n\nEssay to grade:\n{draft}", context_id, totals, issues)
         review = get_data_parts(parts)[0]
         totals.update(rounds=round_no, final_score=review.get("score"), approved=bool(review.get("approved")))
         telemetry.log("round.reviewed", round=round_no, score=review.get("score"), approved=review.get("approved"))
-        print(f"\n[Grader] grade={review.get('grade', '-')} score={review.get('score'):g}/10 approved={review.get('approved')}")
-        for point in review.get("feedback", []):
-            print(f"  - {point}")
+        emit({
+            "type": "review",
+            "round": round_no,
+            "score": review.get("score"),
+            "grade": review.get("grade", "-"),
+            "approved": bool(review.get("approved")),
+            "feedback": review.get("feedback", []),
+        })
 
         if review.get("approved"):
-            print("\nApproved by the grader.")
             return draft
 
         feedback = "\n".join(f"- {point}" for point in review.get("feedback", []))
